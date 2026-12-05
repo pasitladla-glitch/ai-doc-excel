@@ -190,7 +190,7 @@ async function sampleFn(prompt,o){
   o=o||{};const prov=$("prov").value,key=$("key").value.trim();
   if(prov==="team"){
     const url=proxyUrl();if(!url)throw {code:"no_proxy",message:"ยังไม่ได้ตั้งค่า Apps Script URL"};
-    const imgs=o.images?await Promise.all([].concat(o.images).map(b=>shrink(b,o.fast?1600:2000).then(b64))):[];
+    const imgs=o.images?await Promise.all([].concat(o.images).map(b=>shrink(b,o.fast?2200:2000).then(b64))):[];
     let r,j;const t0=Date.now(),tc=new AbortController(),tick=setInterval(()=>{const sec=Math.round((Date.now()-t0)/1000);$("status").textContent=stBase+" · รอ AI "+sec+" วินาที"+(sec>90?" (ภาพลายมืออาจใช้เวลานาน)":"")},1000);
     const tout=setTimeout(()=>tc.abort(),300000);if(o.signal)o.signal.addEventListener("abort",()=>tc.abort());
     try{r=await fetch(url,{method:"POST",signal:tc.signal,headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({pass:$("pass").value,tier:o.modelTier||"default",fast:!!o.fast,json:!!o.json,prompt,images:imgs})});
@@ -198,7 +198,7 @@ async function sampleFn(prompt,o){
     catch(e){if(e&&e.name==="AbortError"){if(o.signal&&o.signal.aborted)throw {code:"cancelled",message:"หยุดแล้ว"};throw {code:"upstream_error",message:"AI ใช้เวลานานเกิน 5 นาที — ลองระดับ “มาตรฐาน” หรือภาพที่เล็ก/ชัดขึ้น"}}throw {code:"network",message:"ติดต่อระบบของทีมไม่ได้ ("+(e&&e.message||e)+")"}}
     finally{clearInterval(tick);clearTimeout(tout)}
     if(j.error)throw {code:j.error,message:j.message||j.error};
-    if(o.onText)o.onText({text:j.text,delta:j.text});return {text:j.text,truncated:!!j.truncated};
+    if(o.onText)o.onText({text:j.text,delta:j.text});return {text:j.text,truncated:!!j.truncated,model:j.model||"",sec:Math.round((Date.now()-t0)/100)/10};
   }
   if(!key)throw {code:"no_key",message:"ยังไม่ได้ใส่ API key"};
   const model=$("model").value.trim()||MODELS[prov][o.modelTier||"default"];
@@ -351,7 +351,7 @@ Output the plain-text transcription only.`;
 }
 function fprompt(page,withImg){
   return prompt(page,withImg,"").replace(/You have [\s\S]*?TRANSCRIPTION>>>/,withImg?"You have the page image(s): the first is the whole page, the others are zoomed halves of the SAME page for reading small handwriting.":"No image is available; use the PDF text below.\n"+(page.text||"").slice(0,12000))
-    +'\nAlso add "raw_text": the key lines of the page as plain text (at most 1500 characters), as the LAST key of the JSON object.';
+    +'\nSPEED RULES: in "fields" include ONLY fields that have a value — omit empty ones entirely. Keep "other" to the 10 most useful entries. Keep "uncertain" short. No raw_text. Compact JSON, no line breaks or indentation.';
 }
 function prompt(page,withImg,trans){
   const s=SCHEMAS[kind()],tmpl={};s.fields.forEach(f=>tmpl[f]="");
@@ -399,13 +399,13 @@ async function run(){
       if(!useImg&&!p.text)throw {code:"images_unavailable",message:"มุมมองนี้ส่งภาพไม่ได้ และหน้านี้ไม่มีข้อความให้อ่าน"};
       const opt={modelTier:tier,signal:ctrl.signal,cache:false};
       if(useImg){let n=3;try{const l=await sample.limits();n=(l.images&&l.images.maxCount)||1}catch(e){}
-        opt.images=tier==="fast"?(n>=3?await tiles(p.blob):[p.blob]):n>=5?await tiles(p.blob,true):n>=3?await tiles(p.blob):[p.blob]}
+        opt.images=tier==="fast"?[p.blob]:n>=5?await tiles(p.blob,true):n>=3?await tiles(p.blob):[p.blob]}
       let res,j;
       if(tier==="fast"){
         status("AI กำลังอ่าน (โหมดเร็ว) "+lab+" ("+(done+1)+"/"+todo.length+")");
         res=await sample(fprompt(p,useImg),{...opt,fast:true,json:true});
         j=parseJSON(res.text);
-        rows=rows.filter(r=>r.page!==p);raws=raws.filter(r=>r.page!==p);raws.push({page:p,text:String(j.raw_text||"")});
+        rows=rows.filter(r=>r.page!==p);raws=raws.filter(r=>r.page!==p);raws.push({page:p,text:(Array.isArray(j.records)?j.records:[]).map((r,i)=>"Record "+(i+1)+": "+Object.entries(Object.assign({},r&&r.fields,r&&r.other)).map(([a,b])=>a+"="+b).join(" | ")).join("\n")});
       }else{
       status("รอบ 1/2 · ถอดข้อความทั้งหน้า "+lab+" ("+(done+1)+"/"+todo.length+")");
       const t1=await sample(tprompt(p,useImg),{...opt,onText:({text})=>{$("raw").textContent="── "+lab+" (กำลังอ่าน…) ──\n"+text;$("prog").style.width=Math.min(95,Math.round(done/todo.length*100)+4+text.length/80)+"%"}});
@@ -419,7 +419,7 @@ async function run(){
       recs.forEach(r=>{const f={},src=r&&r.fields||r||{};SCHEMAS[kind()].fields.forEach(n=>f[n]=String(src[n]??"").trim());
         const o=r&&r.other&&typeof r.other==="object"?r.other:{};f["Other Data"]=Object.entries(o).filter(([a,b])=>String(b).trim()).map(([a,b])=>a+": "+b).join("; ");
         rows.push({id:++uid,page:p,f:normRow(f),unc:new Set((r&&r.uncertain||[]).map(String)),ok:false})});
-      p.state="ok";okN++;log("✓ "+lab+" → "+recs.length+" รายการ"+(res.truncated?" (คำตอบถูกตัด)":""));
+      p.state="ok";okN++;log("✓ "+lab+" → "+recs.length+" รายการ"+(res.sec?" · "+res.sec+" วินาที":"")+(res.model?" · "+res.model:"")+(res.truncated?" (คำตอบถูกตัด)":""));
       if(!recs.length)showErr(lab+" — AI ไม่พบรายการข้อมูล ลองเปลี่ยน “ประเภทเอกสาร” ให้ตรง ถ่ายภาพให้ตรงและชัดขึ้น หรือดูสิ่งที่ AI อ่านได้ในช่อง Raw text ด้านล่าง");
     }catch(e){
       p.state="bad";
