@@ -198,7 +198,7 @@ async function sampleFn(prompt,o){
     catch(e){if(e&&e.name==="AbortError"){if(o.signal&&o.signal.aborted)throw {code:"cancelled",message:"หยุดแล้ว"};throw {code:"upstream_error",message:"AI ใช้เวลานานเกิน 5 นาที — ลองระดับ “มาตรฐาน” หรือภาพที่เล็ก/ชัดขึ้น"}}throw {code:"network",message:"ติดต่อระบบของทีมไม่ได้ ("+(e&&e.message||e)+")"}}
     finally{clearInterval(tick);clearTimeout(tout)}
     if(j.error)throw {code:j.error,message:j.message||j.error};
-    if(o.onText)o.onText({text:j.text,delta:j.text});return {text:j.text,truncated:!!j.truncated,model:j.model||"",sec:Math.round((Date.now()-t0)/100)/10};
+    if(o.onText)o.onText({text:j.text,delta:j.text});return {text:j.text,truncated:!!j.truncated,model:j.model||"",trace:j.trace||"",sec:Math.round((Date.now()-t0)/100)/10};
   }
   if(!key)throw {code:"no_key",message:"ยังไม่ได้ใส่ API key"};
   const model=$("model").value.trim()||MODELS[prov][o.modelTier||"default"];
@@ -419,7 +419,7 @@ async function run(){
       recs.forEach(r=>{const f={},src=r&&r.fields||r||{};SCHEMAS[kind()].fields.forEach(n=>f[n]=String(src[n]??"").trim());
         const o=r&&r.other&&typeof r.other==="object"?r.other:{};f["Other Data"]=Object.entries(o).filter(([a,b])=>String(b).trim()).map(([a,b])=>a+": "+b).join("; ");
         rows.push({id:++uid,page:p,f:normRow(f),unc:new Set((r&&r.uncertain||[]).map(String)),ok:false})});
-      p.state="ok";okN++;log("✓ "+lab+" → "+recs.length+" รายการ"+(res.sec?" · "+res.sec+" วินาที":"")+(res.model?" · "+res.model:"")+(res.truncated?" (คำตอบถูกตัด)":""));
+      p.state="ok";okN++;log("✓ "+lab+" → "+recs.length+" รายการ"+(res.sec?" · "+res.sec+" วินาที":"")+(res.model?" · "+res.model:"")+(res.trace?"\n    ↳ "+res.trace:"")+(res.truncated?" (คำตอบถูกตัด)":""));
       if(!recs.length)showErr(lab+" — AI ไม่พบรายการข้อมูล ลองเปลี่ยน “ประเภทเอกสาร” ให้ตรง ถ่ายภาพให้ตรงและชัดขึ้น หรือดูสิ่งที่ AI อ่านได้ในช่อง Raw text ด้านล่าง");
     }catch(e){
       p.state="bad";
