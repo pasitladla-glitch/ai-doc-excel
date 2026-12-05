@@ -94,7 +94,7 @@ header h1{font-size:22px;margin:0;display:flex;gap:10px;align-items:center;line-
         <label class="field" style="margin-top:8px"><b>รุ่นโมเดล (ไม่บังคับ)</b><input id="model" type="text" placeholder="เว้นว่าง = เลือกให้อัตโนมัติ"></label>
         <label class="mut" style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="remember" checked> จำ key ไว้ในเบราว์เซอร์เครื่องนี้</label></div>
       </div>
-      <label class="field"><b>ระดับความแม่นยำ</b><select id="tier"><option value="quick">เร็ว — เอกสารพิมพ์ชัดเจน</option><option value="default">มาตรฐาน</option><option value="complex" selected>ละเอียด — ลายมือ / ภาพถ่าย (แนะนำ)</option></select></label>
+      <label class="field"><b>ระดับความแม่นยำ</b><select id="tier"><option value="fast" selected>เร็ว — อ่านรอบเดียว ~10–30 วินาที (แนะนำ)</option><option value="complex">ละเอียด — อ่าน 2 รอบ ~1–3 นาที (ลายมืออ่านยาก)</option></select></label>
       <div class="row">
         <button id="run" disabled>▶ เริ่มอ่านด้วย AI</button>
         <button class="sec" id="stop" hidden>■ หยุด</button>
@@ -170,7 +170,7 @@ const $=id=>document.getElementById(id);
 /* ===== ผู้ดูแล: วาง Apps Script Web App URL ระหว่างเครื่องหมายคำพูด ===== */
 const PROXY_URL="https://script.google.com/macros/s/AKfycbyxPk9hwk9JJ0wpRSWQ7l4ic0SGCBfUvH0crwbrAoIZL0lMgel_QlRb4VMWzcxzDXKx/exec";
 /* ======================================================================= */
-const MODELS={team:{},gemini:{quick:"gemini-flash-lite-latest",default:"gemini-flash-latest",complex:"gemini-flash-latest"},claude:{quick:"claude-haiku-5-5",default:"claude-sonnet-5-5",complex:"claude-opus-5-5"}};
+const MODELS={team:{},gemini:{fast:"gemini-2.5-flash",quick:"gemini-flash-lite-latest",default:"gemini-flash-latest",complex:"gemini-flash-latest"},claude:{fast:"claude-sonnet-5-5",quick:"claude-haiku-5-5",default:"claude-sonnet-5-5",complex:"claude-opus-5-5"}};
 const HELP={team:'',gemini:'สร้าง key ฟรีที่ aistudio.google.com/apikey (ล็อกอิน Google → Create API key)',claude:'สร้าง key ที่ console.anthropic.com → API Keys (มีค่าใช้จ่ายตามการใช้งาน)'};
 const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
 $("prov").value=LS.get("ade_prov")||"team";$("pass").value=LS.get("ade_pass")||"";
@@ -190,11 +190,13 @@ async function sampleFn(prompt,o){
   o=o||{};const prov=$("prov").value,key=$("key").value.trim();
   if(prov==="team"){
     const url=proxyUrl();if(!url)throw {code:"no_proxy",message:"ยังไม่ได้ตั้งค่า Apps Script URL"};
-    const imgs=o.images?await Promise.all([].concat(o.images).map(b=>shrink(b,2000).then(b64))):[];
-    let r,j;
-    try{r=await fetch(url,{method:"POST",signal:o.signal,headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({pass:$("pass").value,tier:o.modelTier||"default",prompt,images:imgs})});
+    const imgs=o.images?await Promise.all([].concat(o.images).map(b=>shrink(b,o.fast?1600:2000).then(b64))):[];
+    let r,j;const t0=Date.now(),tc=new AbortController(),tick=setInterval(()=>{const sec=Math.round((Date.now()-t0)/1000);$("status").textContent=stBase+" · รอ AI "+sec+" วินาที"+(sec>90?" (ภาพลายมืออาจใช้เวลานาน)":"")},1000);
+    const tout=setTimeout(()=>tc.abort(),300000);if(o.signal)o.signal.addEventListener("abort",()=>tc.abort());
+    try{r=await fetch(url,{method:"POST",signal:tc.signal,headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({pass:$("pass").value,tier:o.modelTier||"default",fast:!!o.fast,json:!!o.json,prompt,images:imgs})});
       j=await r.json()}
-    catch(e){if(e&&e.name==="AbortError")throw {code:"cancelled",message:"หยุดแล้ว"};throw {code:"network",message:"ติดต่อระบบของทีมไม่ได้ ("+(e&&e.message||e)+")"}}
+    catch(e){if(e&&e.name==="AbortError"){if(o.signal&&o.signal.aborted)throw {code:"cancelled",message:"หยุดแล้ว"};throw {code:"upstream_error",message:"AI ใช้เวลานานเกิน 5 นาที — ลองระดับ “มาตรฐาน” หรือภาพที่เล็ก/ชัดขึ้น"}}throw {code:"network",message:"ติดต่อระบบของทีมไม่ได้ ("+(e&&e.message||e)+")"}}
+    finally{clearInterval(tick);clearTimeout(tout)}
     if(j.error)throw {code:j.error,message:j.message||j.error};
     if(o.onText)o.onText({text:j.text,delta:j.text});return {text:j.text,truncated:!!j.truncated};
   }
@@ -236,7 +238,7 @@ let lastExp=false,docs=[],rows=[],raws=[],sel=null,exportsN=0,busy=false,ctrl=nu
 Object.keys(SCHEMAS).forEach(k=>$("kind").add(new Option(k,k)));
 const kind=()=>$("kind").value,fields=()=>[...SCHEMAS[kind()].fields,"Other Data"];
 function log(s){$("log").textContent=new Date().toLocaleTimeString("th-TH")+"  "+s+"\n"+$("log").textContent}
-function status(s,p){$("status").textContent=s;if(p!=null)$("prog").style.width=p+"%"}
+let stBase="";function status(s,p){stBase=s;$("status").textContent=s;if(p!=null)$("prog").style.width=p+"%"}
 function pages(){return docs.flatMap(d=>d.pages)}
 function chips(){$("chips").replaceChildren(...fields().map(f=>{const s=document.createElement("span");s.textContent=f;return s}))}
 
@@ -347,6 +349,10 @@ Transcribe EVERYTHING written or printed on the page, completely — every label
 ${page.text?"\nText layer from the PDF page (may be incomplete or out of order):\n<<<\n"+page.text.slice(0,12000)+"\n>>>\n":""}
 Output the plain-text transcription only.`;
 }
+function fprompt(page,withImg){
+  return prompt(page,withImg,"").replace(/You have [\s\S]*?TRANSCRIPTION>>>/,withImg?"You have the page image(s): the first is the whole page, the others are zoomed halves of the SAME page for reading small handwriting.":"No image is available; use the PDF text below.\n"+(page.text||"").slice(0,12000))
+    +'\nAlso add "raw_text": the key lines of the page as plain text (at most 1500 characters), as the LAST key of the JSON object.';
+}
 function prompt(page,withImg,trans){
   const s=SCHEMAS[kind()],tmpl={};s.fields.forEach(f=>tmpl[f]="");
   return `You are a meticulous aviation maintenance records clerk doing data entry.
@@ -393,14 +399,23 @@ async function run(){
       if(!useImg&&!p.text)throw {code:"images_unavailable",message:"มุมมองนี้ส่งภาพไม่ได้ และหน้านี้ไม่มีข้อความให้อ่าน"};
       const opt={modelTier:tier,signal:ctrl.signal,cache:false};
       if(useImg){let n=3;try{const l=await sample.limits();n=(l.images&&l.images.maxCount)||1}catch(e){}
-        opt.images=n>=5?await tiles(p.blob,true):n>=3?await tiles(p.blob):[p.blob]}
+        opt.images=tier==="fast"?(n>=3?await tiles(p.blob):[p.blob]):n>=5?await tiles(p.blob,true):n>=3?await tiles(p.blob):[p.blob]}
+      let res,j;
+      if(tier==="fast"){
+        status("AI กำลังอ่าน (โหมดเร็ว) "+lab+" ("+(done+1)+"/"+todo.length+")");
+        res=await sample(fprompt(p,useImg),{...opt,fast:true,json:true});
+        j=parseJSON(res.text);
+        rows=rows.filter(r=>r.page!==p);raws=raws.filter(r=>r.page!==p);raws.push({page:p,text:String(j.raw_text||"")});
+      }else{
       status("รอบ 1/2 · ถอดข้อความทั้งหน้า "+lab+" ("+(done+1)+"/"+todo.length+")");
       const t1=await sample(tprompt(p,useImg),{...opt,onText:({text})=>{$("raw").textContent="── "+lab+" (กำลังอ่าน…) ──\n"+text;$("prog").style.width=Math.min(95,Math.round(done/todo.length*100)+4+text.length/80)+"%"}});
       const trans=t1.text;if(t1.truncated)log("! ข้อความหน้านี้ยาวมาก อาจถูกตัดบางส่วน");
       rows=rows.filter(r=>r.page!==p);raws=raws.filter(r=>r.page!==p);raws.push({page:p,text:trans});renderGrid();
       status("รอบ 2/2 · จัดข้อมูลลงช่อง "+lab+" ("+(done+1)+"/"+todo.length+")");
-      const res=await sample(prompt(p,useImg,trans),opt);
-      const j=parseJSON(res.text),recs=Array.isArray(j.records)?j.records:[];
+      res=await sample(prompt(p,useImg,trans),opt);
+      j=parseJSON(res.text);
+      }
+      const recs=Array.isArray(j.records)?j.records:[];
       recs.forEach(r=>{const f={},src=r&&r.fields||r||{};SCHEMAS[kind()].fields.forEach(n=>f[n]=String(src[n]??"").trim());
         const o=r&&r.other&&typeof r.other==="object"?r.other:{};f["Other Data"]=Object.entries(o).filter(([a,b])=>String(b).trim()).map(([a,b])=>a+": "+b).join("; ");
         rows.push({id:++uid,page:p,f:normRow(f),unc:new Set((r&&r.uncertain||[]).map(String)),ok:false})});
